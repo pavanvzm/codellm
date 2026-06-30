@@ -1,0 +1,146 @@
+"""
+FastAPI application for the Hermes-Mimo Integration Agent.
+
+This module sets up the main FastAPI application with all routes,
+middleware, and configuration.
+"""
+
+from contextlib import asynccontextmanager
+from datetime import datetime
+from typing import Any, AsyncGenerator, Dict
+
+from fastapi import FastAPI, Request, status
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
+
+from src.api.routes import router as api_router
+from src.core.config import get_settings
+from src.core.logging_config import setup_logging
+from src.services.workflow_orchestrator import WorkflowOrchestrator
+
+
+# Global orchestrator instance
+orchestrator: WorkflowOrchestrator | None = None
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
+    """
+    Application lifespan manager for startup and shutdown events.
+
+    Args:
+        app: FastAPI application instance.
+
+    Yields:
+        None
+    """
+    global orchestrator
+
+    # Startup
+    setup_logging()
+    orchestrator = WorkflowOrchestrator()
+
+    yield
+
+    # Shutdown
+    if orchestrator:
+        await orchestrator.cleanup()
+
+
+def create_application() -> FastAPI:
+    """
+    Create and configure the FastAPI application.
+
+    Returns:
+        Configured FastAPI application instance.
+    """
+    settings = get_settings()
+
+    app = FastAPI(
+        title=settings.app_name,
+        description="Integration agent connecting Hermes messaging system with Mimo code management platform",
+        version="1.0.0",
+        docs_url="/docs",
+        redoc_url="/redoc",
+        openapi_url="/openapi.json",
+        lifespan=lifespan,
+    )
+
+    # CORS middleware
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.allowed_origins_list,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    # Include API routes
+    app.include_router(api_router, prefix="/api/v1")
+
+    # Exception handler
+    @app.exception_handler(Exception)
+    async def global_exception_handler(
+        request: Request, exc: Exception
+    ) -> JSONResponse:
+        """Handle uncaught exceptions."""
+        return JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content={
+                "error": "InternalServerError",
+                "message": "An unexpected error occurred",
+                "timestamp": datetime.utcnow().isoformat(),
+            },
+        )
+
+    # Health check endpoint
+    @app.get("/health", tags=["Health"])
+    async def health_check() -> Dict[str, Any]:
+        """Application health check endpoint."""
+        from src.integrations.hermes.client import HermesClient
+        from src.integrations.mimo.client import MimoClient
+
+        hermes_client = HermesClient()
+        mimo_client = MimoClient()
+
+        components = {
+            "application": "healthy",
+            "hermes_api": "unknown",
+            "mimo_api": "unknown",
+        }
+
+        # Check external services
+        hermes_health = await hermes_client.health_check()
+        mimo_health = await mimo_client.health_check()
+
+        components["hermes_api"] = "healthy" if hermes_health else "unhealthy"
+        components["mimo_api"] = "healthy" if mimo_health else "unhealthy"
+
+        overall_status = (
+            "healthy"
+            if all(v == "healthy" for v in components.values())
+            else "degraded"
+        )
+
+        await hermes_client.close()
+        await mimo_client.close()
+
+        return {
+            "status": overall_status,
+            "version": "1.0.0",
+            "timestamp": datetime.utcnow().isoformat(),
+            "components": components,
+        }
+
+    # Metrics endpoint
+    @app.get("/metrics", tags=["Monitoring"])
+    async def metrics():
+        """Prometheus metrics endpoint."""
+        return generate_latest()
+
+    return app
+
+
+# Create application instance
+app = create_application()
