@@ -7,11 +7,12 @@ middleware, and configuration.
 
 from contextlib import asynccontextmanager
 from datetime import datetime
+from pathlib import Path
 from typing import Any, AsyncGenerator, Dict
 
 from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, FileResponse
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
 from src.api.routes import router as api_router
@@ -78,6 +79,64 @@ def create_application() -> FastAPI:
 
     # Include API routes
     app.include_router(api_router, prefix="/api/v1")
+
+    # Static files and dashboard routes
+    @app.get("/", response_class=HTMLResponse, tags=["Dashboard"])
+    async def dashboard():
+        """Serve the visual dashboard."""
+        template_path = Path(__file__).parent.parent / "templates" / "dashboard.html"
+        if template_path.exists():
+            return HTMLResponse(content=template_path.read_text())
+        return HTMLResponse(content="<h1>Dashboard not found</h1>", status_code=404)
+
+    @app.get("/static/{file_path:path}", tags=["Static"])
+    async def static_files(file_path: str):
+        """Serve static files (CSS, JS)."""
+        static_path = Path(__file__).parent.parent / "static" / file_path
+        if static_path.exists():
+            if file_path.endswith(".css"):
+                return FileResponse(static_path, media_type="text/css")
+            elif file_path.endswith(".js"):
+                return FileResponse(static_path, media_type="application/javascript")
+            elif file_path.endswith(".html"):
+                return FileResponse(static_path, media_type="text/html")
+            else:
+                return FileResponse(static_path)
+        return JSONResponse(
+            status_code=status.HTTP_404_NOT_FOUND,
+            content={"detail": "File not found"}
+        )
+
+    # New endpoint for executing commands from dashboard
+    @app.post(
+        "/execute-command",
+        response_model=ActionResponse,
+        responses={400: {"model": ErrorResponse}, 500: {"model": ErrorResponse}},
+        tags=["Dashboard"],
+    )
+    async def execute_command(request: Dict[str, str]):
+        """Execute a natural language command from the dashboard."""
+        if not orchestrator:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Service not ready",
+            )
+
+        command = request.get("command", "")
+        if not command:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Command is required",
+            )
+
+        message = HermesMessage(
+            message_id=f"dashboard_{datetime.utcnow().timestamp()}",
+            content=command,
+            sender_id="dashboard_user",
+        )
+
+        response = await orchestrator.process_message(message)
+        return response
 
     # Exception handler
     @app.exception_handler(Exception)

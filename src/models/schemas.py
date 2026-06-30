@@ -262,6 +262,19 @@ class ErrorResponse(BaseModel):
         }
 
 
+class CommandRequest(BaseModel):
+    """Request model for executing natural language commands from dashboard."""
+
+    command: str = Field(..., description="Natural language command to execute")
+
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "command": "deploy branch main to production"
+            }
+        }
+
+
 # ============================================================================
 # Internal Processing Models
 # ============================================================================

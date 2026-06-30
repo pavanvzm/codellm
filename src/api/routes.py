@@ -17,6 +17,7 @@ from src.integrations.hermes.client import HermesClient
 from src.integrations.mimo.client import MimoClient
 from src.models.schemas import (
     ActionResponse,
+    CommandRequest,
     CreatePRRequest,
     CreateTaskRequest,
     DeployRequest,
