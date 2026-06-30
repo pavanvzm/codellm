@@ -8,9 +8,9 @@ middleware, and configuration.
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import Any, AsyncGenerator, Dict
+from typing import TYPE_CHECKING, Any, AsyncGenerator, Dict
 
-from fastapi import FastAPI, Request, status
+from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, FileResponse
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
@@ -19,6 +19,9 @@ from src.api.routes import router as api_router
 from src.core.config import get_settings
 from src.core.logging_config import setup_logging
 from src.services.workflow_orchestrator import WorkflowOrchestrator
+
+if TYPE_CHECKING:
+    from src.models.schemas import ActionResponse, ErrorResponse, HermesMessage  # noqa: F401
 
 
 # Global orchestrator instance
@@ -110,12 +113,13 @@ def create_application() -> FastAPI:
     # New endpoint for executing commands from dashboard
     @app.post(
         "/execute-command",
-        response_model=ActionResponse,
-        responses={400: {"model": ErrorResponse}, 500: {"model": ErrorResponse}},
         tags=["Dashboard"],
     )
     async def execute_command(request: Dict[str, str]):
         """Execute a natural language command from the dashboard."""
+        # Import models locally to avoid circular imports
+        from src.models.schemas import ActionResponse, ErrorResponse, HermesMessage
+        
         if not orchestrator:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

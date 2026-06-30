@@ -6,12 +6,11 @@ action triggers, and status endpoints.
 """
 
 from datetime import datetime
-from typing import Any, Dict, List
+from typing import TYPE_CHECKING, Any, Dict, List
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel
 
-from src.api.main import orchestrator
 from src.core.logging_config import get_logger
 from src.integrations.hermes.client import HermesClient
 from src.integrations.mimo.client import MimoClient
@@ -28,9 +27,19 @@ from src.models.schemas import (
     MimoWebhookPayload,
 )
 
+if TYPE_CHECKING:
+    from src.api.main import orchestrator  # noqa: F401
+
 logger = get_logger(__name__)
 
 router = APIRouter()
+
+
+# Get orchestrator at runtime to avoid circular import
+def get_orchestrator():
+    """Get orchestrator instance from main module."""
+    from src.api.main import orchestrator
+    return orchestrator
 
 
 # ============================================================================
@@ -51,6 +60,7 @@ async def hermes_webhook(request: Request) -> ActionResponse:
     This endpoint processes incoming messages from Hermes and triggers
     corresponding actions in Mimo based on message content.
     """
+    orchestrator = get_orchestrator()
     if not orchestrator:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -165,6 +175,7 @@ async def create_pr(request: CreatePRRequest) -> ActionResponse:
     This endpoint allows direct API calls to create pull requests
     without going through Hermes messages.
     """
+    orchestrator = get_orchestrator()
     if not orchestrator:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -195,6 +206,7 @@ async def deploy(request: DeployRequest) -> ActionResponse:
     """
     Trigger a deployment in Mimo via API.
     """
+    orchestrator = get_orchestrator()
     if not orchestrator:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -221,6 +233,7 @@ async def create_task(request: CreateTaskRequest) -> ActionResponse:
     """
     Create a task in Mimo via API.
     """
+    orchestrator = get_orchestrator()
     if not orchestrator:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -272,6 +285,7 @@ async def get_metrics() -> MetricsResponse:
     """
     Get operational metrics for the integration agent.
     """
+    orchestrator = get_orchestrator()
     if not orchestrator:
         return MetricsResponse(
             hermes_messages_received=0,
